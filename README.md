@@ -176,7 +176,7 @@ true_happy              5.128205        8.974360           7.692308       8.9743
 
 ## Classifiers and Regressors
 
-This project supports a wide range of both machine learning classifiers and regressors.
+This project supports a wide range of machine learning classifiers.
 
 ### Classifiers
 
@@ -184,7 +184,6 @@ This project supports a wide range of both machine learning classifiers and regr
   * RandomForestClassifier
   * GradientBoostingClassifier
   * KNeighborsClassifier
-  * MLPClassifier
   * BaggingClassifier
   * Recurrent Neural Networks (Keras)
 
@@ -223,23 +222,3 @@ from emotion_recognition import plot_histograms
 plot_histograms(classifiers=True)
 ```
 
-**Output:**
-\<img src="[https://i.imgur.com/8QoO554.png](https://www.google.com/search?q=https://i.imgur.com/8QoO554.png)"\>
-
------
-
-## Citation
-
-If you use this work, please consider citing it with the following BibTeX entry:
-
-```bibtex
-@software{speech_emotion_recognition_2019,
- author        = {Abdeladim Fadheli},
- title         = {Speech Emotion Recognition},
- version       = {1.0.0},
- year          = {2019},
- publisher     = {GitHub},
- journal       = {GitHub repository},
- url           = {https://github.com/x4nth055/emotion-recognition-using-speech}
-}
-```
