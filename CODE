@@ -1,0 +1,190 @@
+from emotion_recognition import EmotionRecognizer
+
+import pyaudio
+import os
+import wave
+from sys import byteorder
+from array import array
+from struct import pack
+from sklearn.ensemble import GradientBoostingClassifier, BaggingClassifier
+
+from utils import get_best_estimators
+
+# Audio recording parameters
+THRESHOLD = 500  # Silence threshold
+CHUNK_SIZE = 1024
+FORMAT = pyaudio.paInt16
+RATE = 16000
+
+# Number of silent chunks to detect before stopping the recording
+SILENCE = 30
+
+def is_silent(audio_data):
+    """
+    Checks if a chunk of audio is below the silence threshold.
+    Returns 'True' if silent, 'False' otherwise.
+    """
+    return max(audio_data) < THRESHOLD
+
+def normalize_volume(audio_data):
+    """
+    Normalizes the volume of the audio data to a standard level.
+    """
+    MAXIMUM = 16384
+    times = float(MAXIMUM) / max(abs(i) for i in audio_data)
+    
+    normalized_data = array('h')
+    for i in audio_data:
+        normalized_data.append(int(i * times))
+    return normalized_data
+
+def trim_silence(audio_data):
+    """
+    Removes silent parts from the beginning and end of the audio.
+    """
+    def _trim(data):
+        started = False
+        trimmed_data = array('h')
+        for i in data:
+            if not started and abs(i) > THRESHOLD:
+                started = True
+                trimmed_data.append(i)
+            elif started:
+                trimmed_data.append(i)
+        return trimmed_data
+
+    # Trim silence from the start
+    audio_data = _trim(audio_data)
+
+    # Trim silence from the end by reversing, trimming, and reversing back
+    audio_data.reverse()
+    audio_data = _trim(audio_data)
+    audio_data.reverse()
+    return audio_data
+
+def add_padding(audio_data, seconds):
+    """
+    Adds a specified amount of silence to the start and end of the audio.
+    This helps ensure the file plays correctly and isn't cut off.
+    """
+    padding = array('h', [0 for _ in range(int(seconds * RATE))])
+    padded_data = array('h')
+    padded_data.extend(padding)
+    padded_data.extend(audio_data)
+    padded_data.extend(padding)
+    return padded_data
+
+def record_audio():
+    """
+    Records audio from the microphone until a period of silence is detected.
+    It returns the sample width and the processed audio data.
+    """
+    p = pyaudio.PyAudio()
+    stream = p.open(format=FORMAT, channels=1, rate=RATE,
+                    input=True, output=True,
+                    frames_per_buffer=CHUNK_SIZE)
+    
+    num_silent = 0
+    is_recording = False
+    
+    all_data = array('h')
+    
+    while True:
+        # Read a chunk of data (little endian, signed short)
+        snd_data = array('h', stream.read(CHUNK_SIZE))
+        if byteorder == 'big':
+            snd_data.byteswap()
+        all_data.extend(snd_data)
+
+        silent = is_silent(snd_data)
+
+        if silent and is_recording:
+            num_silent += 1
+        elif not silent and not is_recording:
+            is_recording = True
+
+        if is_recording and num_silent > SILENCE:
+            break
+
+    sample_width = p.get_sample_size(FORMAT)
+    stream.stop_stream()
+    stream.close()
+    p.terminate()
+
+    # Process the recorded audio
+    all_data = normalize_volume(all_data)
+    all_data = trim_silence(all_data)
+    all_data = add_padding(all_data, 0.5)
+    
+    return sample_width, all_data
+
+def save_to_file(path, sample_width, data):
+    """
+    Saves the recorded audio data to a WAV file.
+    """
+    data_packed = pack('<' + ('h' * len(data)), *data)
+    
+    with wave.open(path, 'wb') as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(sample_width)
+        wf.setframerate(RATE)
+        wf.writeframes(data_packed)
+
+def get_estimator_names_and_dict(estimators):
+    """
+    Generates a string of estimator names and a dictionary mapping names to objects.
+    """
+    estimator_names = [f'"{estimator.__class__.__name__}"' for estimator, _, _ in estimators]
+    estimator_dict = {estimator.__class__.__name__: estimator for estimator, _, _ in estimators}
+    return ",".join(estimator_names), estimator_dict
+
+if __name__ == "__main__":
+    best_estimators = get_best_estimators(True)
+    estimator_str, estimator_dict = get_estimator_names_and_dict(best_estimators)
+
+    import argparse
+    parser = argparse.ArgumentParser(description="""
+        A simple tool to test the speech emotion recognition system using your voice.
+        Feel free to change the model and/or parameters as needed.
+        """)
+    parser.add_argument("-e", "--emotions", help=
+                        f"""
+                        The emotions to recognize, separated by commas (e.g., "sad,neutral,happy"). 
+                        Available emotions are: "neutral", "calm", "happy", "sad", "angry", "fear",
+                        "disgust", "ps" (pleasant surprise), and "boredom". 
+                        The default is "sad,neutral,happy".
+                        """, default="sad,neutral,happy")
+    parser.add_argument("-m", "--model", help=
+                        f"""
+                        The machine learning model to use. 
+                        The following 8 models are available: {estimator_str}.
+                        The default is "BaggingClassifier".
+                        """, default="BaggingClassifier")
+
+    # Parse the command-line arguments
+    args = parser.parse_args()
+
+    # Define the audio features to use
+    features = ["mfcc", "chroma", "mel"]
+    
+    # Initialize and train the emotion detector
+    detector = EmotionRecognizer(estimator_dict[args.model], 
+                                 emotions=args.emotions.split(","), 
+                                 features=features, 
+                                 verbose=0)
+    detector.train()
+
+    print(f"Test accuracy score: {detector.test_score() * 100:.3f}%")
+    print("Please talk now...")
+    
+    # Record, save, and predict
+    filename = "test.wav"
+    sample_width, data = record_audio()
+    save_to_file(filename, sample_width, data)
+    
+    result = detector.predict(filename)
+    print("Prediction:", result)
+
+    # Clean up the temporary file
+    if os.path.exists(filename):
+        os.remove(filename)
